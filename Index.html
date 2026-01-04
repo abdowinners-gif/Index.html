@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Onlinscanner.com | Secure Offline Scanner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://docs.opencv.org/4.7.0/opencv.js"></script>
+    <script src="https://cdn.jsdelivr.net/gh/ColonelParrot/jscanify@master/src/jscanify.min.js"></script>
+    <style>
+        body { background: linear-gradient(180deg, #0f172a 0%, #1e40af 100%); min-height: 100vh; color: #f8fafc; overflow-x: hidden; }
+        .glass-card { background: rgba(255, 255, 255, 0.1); backdrop-filter: blur(10px); border: 1px solid rgba(255, 255, 255, 0.2); }
+        #crop-container { position: relative; display: inline-block; touch-action: none; margin: 0 auto; }
+        .corner-dot { width: 34px; height: 34px; background: #60a5fa; border: 4px solid white; border-radius: 50%; position: absolute; cursor: move; touch-action: none; transform: translate(-50%, -50%); z-index: 100; box-shadow: 0 0 15px rgba(0,0,0,0.5); }
+    </style>
+</head>
+<body class="flex flex-col items-center p-4">
+
+    <header class="w-full max-w-4xl flex justify-between items-center py-6">
+        <h1 class="text-2xl font-bold tracking-tight text-white">
+            Onlin<span class="text-blue-400">scanner</span>.com
+        </h1>
+        <div class="px-3 py-1 rounded-full border border-blue-400 text-blue-400 text-[10px] font-black uppercase">
+            100% Private & Offline
+        </div>
+    </header>
+
+    <main class="w-full max-w-xl">
+        <div class="glass-card rounded-3xl p-6 shadow-2xl text-center">
+            
+            <div id="ui-step-1" class="py-4">
+                <h2 class="text-xl font-bold mb-2">Manual Document Scanner</h2>
+                <p class="text-blue-200 text-xs mb-8 font-medium">Your data stays on your device.</p>
+                <label class="cursor-pointer block border-2 border-dashed border-blue-400/50 rounded-2xl p-14 bg-white/5 hover:bg-white/10 transition-all">
+                    <input type="file" id="image-input" class="hidden" accept="image/*">
+                    <div class="bg-blue-600 w-16 h-16 rounded-full flex items-center justify-center mx-auto mb-4 shadow-lg">
+                        <svg class="w-8 h-8 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3" d="M12 4v16m8-8H4"></path></svg>
+                    </div>
+                    <p class="text-lg font-bold">Tap to Scan Photo</p>
+                </label>
+            </div>
+
+            <div id="ui-step-2" class="hidden">
+                <p class="text-blue-100 text-sm mb-4 font-bold">Drag the dots to the 4 corners of the paper</p>
+                <div id="crop-container">
+                    <canvas id="crop-canvas" class="rounded-lg shadow-inner"></canvas>
+                    <div id="dot-0" class="corner-dot"></div>
+                    <div id="dot-1" class="corner-dot"></div>
+                    <div id="dot-2" class="corner-dot"></div>
+                    <div id="dot-3" class="corner-dot"></div>
+                </div>
+                <button id="process-scan" class="mt-8 w-full py-4 bg-green-500 text-white font-black rounded-xl uppercase tracking-widest shadow-xl transition-all active:scale-95">
+                    Generate Scan
+                </button>
+            </div>
+
+            <div id="ui-step-3" class="hidden">
+                <canvas id="final-canvas" class="mx-auto rounded-lg shadow-2xl max-w-full border border-white/20"></canvas>
+                <div class="mt-8 space-y-3">
+                    <button id="download-btn" class="w-full py-4 bg-white text-blue-900 font-black rounded-xl uppercase shadow-xl hover:bg-blue-50">
+                        Download Document
+                    </button>
+                    <button onclick="location.reload()" class="text-blue-300 text-xs font-bold underline uppercase block w-full text-center">New Scan</button>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <script>
+        const jScanner = new jscanify();
+        const input = document.getElementById('image-input');
+        const cropCanvas = document.getElementById('crop-canvas');
+        const finalCanvas = document.getElementById('final-canvas');
+        let rawImg = new Image();
+        let pointPositions = [];
+
+        input.onchange = (e) => {
+            const reader = new FileReader();
+            reader.onload = (f) => {
+                rawImg.onload = () => {
+                    document.getElementById('ui-step-1').classList.add('hidden');
+                    document.getElementById('ui-step-2').classList.remove('hidden');
+                    setupManualCrop();
+                };
+                rawImg.src = f.target.result;
+            };
+            reader.readAsDataURL(e.target.files[0]);
+        };
+
+        function setupManualCrop() {
+            const ctx = cropCanvas.getContext('2d');
+            const displayWidth = Math.min(window.innerWidth - 60, 500);
+            const scaleRatio = displayWidth / rawImg.width;
+            cropCanvas.width = rawImg.width * scaleRatio;
+            cropCanvas.height = rawImg.height * scaleRatio;
+            ctx.drawImage(rawImg, 0, 0, cropCanvas.width, cropCanvas.height);
+
+            // Set dots at corners
+            pointPositions = [
+                { x: 30, y: 30 }, { x: cropCanvas.width - 30, y: 30 },
+                { x: cropCanvas.width - 30, y: cropCanvas.height - 30 }, { x: 30, y: cropCanvas.height - 30 }
+            ];
+
+            pointPositions.forEach((pos, i) => {
+                const dot = document.getElementById('dot-' + i);
+                dot.style.left = pos.x + 'px';
+                dot.style.top = pos.y + 'px';
+                attachDragEvents(dot, i);
+            });
+        }
+
+        function attachDragEvents(element, index) {
+            let dragging = false;
+            const start = () => dragging = true;
+            const end = () => dragging = false;
+            const move = (e) => {
+                if (!dragging) return;
+                const rect = cropCanvas.getBoundingClientRect();
+                const x = (e.touches ? e.touches[0].clientX : e.clientX) - rect.left;
+                const y = (e.touches ? e.touches[0].clientY : e.clientY) - rect.top;
+                
+                if (x >= 0 && x <= cropCanvas.width && y >= 0 && y <= cropCanvas.height) {
+                    element.style.left = x + 'px';
+                    element.style.top = y + 'px';
+                    pointPositions[index] = { x, y };
+                }
+            };
+            element.onmousedown = element.ontouchstart = start;
+            window.onmouseup = window.ontouchend = end;
+            window.onmousemove = window.ontouchmove = move;
+        }
+
+        document.getElementById('process-scan').onclick = () => {
+            const imgRatio = rawImg.width / cropCanvas.width;
+            const scaledPoints = pointPositions.map(p => ({ x: p.x * imgRatio, y: p.y * imgRatio }));
+            
+            // Extract the paper using the manual points
+            const scannedDoc = jScanner.extractPaper(rawImg, 800, 1100, {
+                topLeft: scaledPoints[0], topRight: scaledPoints[1],
+                bottomRight: scaledPoints[2], bottomLeft: scaledPoints[3]
+            });
+
+            document.getElementById('ui-step-2').classList.add('hidden');
+            document.getElementById('ui-step-3').classList.remove('hidden');
+            
+            finalCanvas.width = scannedDoc.width;
+            finalCanvas.height = scannedDoc.height;
+            finalCanvas.getContext('2d').drawImage(scannedDoc, 0, 0);
+
+            document.getElementById('download-btn').onclick = () => {
+                const link = document.createElement('a');
+                link.download = 'Onlinscanner_Scan.png';
+                link.href = finalCanvas.toDataURL();
+                link.click();
+            };
+        };
+    </script>
+</body>
+</html>
